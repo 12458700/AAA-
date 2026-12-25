@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>垦荒拓野 · 拖拽手感优化版</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body {
+    margin: 0; min-height: 100vh;
+    background: linear-gradient(145deg, #1e3c2c 0%, #2a5a3a 100%);
+    font-family: 'Segoe UI', Roboto, system-ui, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .game-container {
+    background: #2e4a37; border-radius: 40px; padding: 24px 28px 28px;
+    box-shadow: 0 24px 36px rgba(0,0,0,.6), inset 0 1px 4px rgba(255,255,200,.3);
+    border: 2px solid #6d8f6d;
+  }
+  .header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px 18px; color: #f7f3d9; text-shadow: 2px 2px 0 #1f2e1b;
+  }
+  .score-area {
+    background: #1d2e22; padding: 10px 22px; border-radius: 60px;
+    box-shadow: inset 0 4px 8px rgba(0,0,0,.6), 0 2px 0 #6f9a6f;
+    font-weight: bold; display: flex; gap: 24px; font-size: 1.25rem;
+  }
+  .score-area span { color: #f3e9a9; }
+  .highscore { color: #f5d742; }
+  .main-panel {
+    display: flex; flex-direction: row; gap: 26px;
+    justify-content: center; align-items: flex-start; flex-wrap: wrap;
+  }
+  .board-wrapper {
+    background: #1e2b1c; padding: 14px; border-radius: 26px;
+    box-shadow: inset 0 0 0 2px #39553b, 0 12px 18px #0f160e;
+  }
+  canvas#boardCanvas {
+    display: block; width: 400px; height: 400px; border-radius: 16px;
+    box-shadow: 0 0 0 2px #517a51; background: #233d27; cursor: pointer;
+    touch-action: none;
+  }
+  .sidebar { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .pieces-title {
+    color: #e6e3b0; font-weight: 600; font-size: 1.25rem;
+    text-shadow: 2px 2px 0 #192617; background: #1d2e22;
+    padding: 6px 20px; border-radius: 40px;
+    box-shadow: inset 0 2px 6px #0a120b, 0 2px 0 #4f704f;
+  }
+  .pieces-row { display: flex; flex-direction: row; gap: 18px; justify-content: center; }
+  .piece-container {
+    background: #1e2b1c; border-radius: 20px; padding: 10px;
+    box-shadow: inset 0 0 0 2px #3f6141, 0 6px 0 #0f160e;
+    transition: box-shadow .1s, transform .1s, background .1s;
+  }
+  .piece-container.selected {
+    box-shadow: inset 0 0 0 3px #f3d34e, 0 0 0 2px #f3d34e, 0 6px 0 #0f160e;
+    transform: translateY(-2px); background: #2a4029;
+  }
+  .piece-container.used { opacity: .45; }
+  canvas.pieceCanvas {
+    display: block; width: 96px; height: 96px; border-radius: 10px;
+    cursor: grab; touch-action: none;
+  }
+  canvas.pieceCanvas:active { cursor: grabbing; }
+  .footer-message {
+    text-align: center; color: #e9e1b1; font-weight: 500;
+    background: #1d2e22b0; padding: 8px 16px; border-radius: 50px;
+    font-size: .9rem; max-width: 340px; min-height: 42px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .btn-reset {
+    background: #cfb583; border: 1px solid #f7e9b0; border-radius: 40px;
+    padding: 9px 24px; font-weight: bold; font-size: 1.05rem;
+    color: #1e2b1c; cursor: pointer;
+    box-shadow: 0 5px 0 #7a5e3a, 0 4px 12px black;
+    transition: transform .08s, box-shadow .08s;
+  }
+  .btn-reset:active { transform: translateY(4px); box-shadow: 0 1px 0 #7a5e3a; }
+  .drag-ghost {
+    position: fixed; pointer-events: none; z-index: 9999;
+    filter: drop-shadow(0 8px 12px rgba(0,0,0,.55));
+    border-radius: 6px;
+    will-change: left, top;
+  }
+</style>
+</head>
+<body>
+<div class="game-container">
+  <div class="header">
+    <div class="score-area">
+      <span>🌾 分数: <span id="scoreDisplay">0</span></span>
+      <span class="highscore">🏆 最高: <span id="highScoreDisplay">0</span></span>
+    </div>
+    <button class="btn-reset" id="resetGameBtn">重开</button>
+  </div>
+
+  <div class="main-panel">
+    <div class="board-wrapper">
+      <canvas id="boardCanvas" width="400" height="400"></canvas>
+    </div>
+    <div class="sidebar">
+      <div class="pieces-title">待选地块</div>
+      <div class="pieces-row" id="piecesRow"></div>
+      <div class="footer-message" id="messageBox">拖拽方块到棋盘，或先点选再点击棋盘</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ==================== 配置 ====================
+  const BOARD_SIZE = 8;
+  const CELL = 50;
+  const PIECE_CANVAS_SIZE = 96;
+  const EMPTY_COLOR = '#2e4a2e';
+  const FILL_COLOR = '#e6c67a';
+  const FILL_BORDER = '#f5e5b0';
+  const FLASH_COLOR = '#ffecb3';
+  const GRID_COLOR = '#527a52';
+  const PREVIEW_OK = 'rgba(255,240,150,0.55)';
+  const PREVIEW_OK_BORDER = '#f3d34e';
+  const PREVIEW_BAD = 'rgba(255,110,110,0.5)';
+  const PREVIEW_BAD_BORDER = '#ff6b6b';
+
+  // ==================== 状态 ====================
+  let board = createEmptyBoard();
+  let score = 0;
+  let highScore = Number(localStorage.getItem('kenghuang_highscore') || 0);
+
+  let currentPieces = [];
+  let selectedIndex = -1;
+  let gameOver = false;
+
+  let flashCells = [];
+  let flashTimer = null;
+  let popAnimation = null;
+
+  let dragging = false;
+  let dragIndex = -1;
+  let dragGhost = null;
+  let grabOffsetX = 0;
+  let grabOffsetY = 0;
+  let hover = null;
+  let hoverValid = false;
+
+  const boardCanvas = document.getElementById('boardCanvas');
+  const boardCtx = boardCanvas.getContext('2d');
+  const piecesRow = document.getElementById('piecesRow');
+  const scoreEl = document.getElementById('scoreDisplay');
+  const highEl = document.getElementById('highScoreDisplay');
+  const messageEl = document.getElementById('messageBox');
+
+  // ==================== 工具函数 ====================
+  function createEmptyBoard() {
+    return Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(0));
+  }
+  function setMessage(text) { messageEl.textContent = text; }
+  function updateScoreUI() {
+    scoreEl.textContent = score;
+    highEl.textContent = highScore;
+  }
+  function shapeSize(shape) {
+    return { rows: shape.length, cols: shape[0].length };
+  }
+  function canPlace(shape, row, col) {
+    const { rows, cols } = shapeSize(shape);
+    if (row < 0 || col < 0 || row + rows > BOARD_SIZE || col + cols > BOARD_SIZE) return false;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (shape[r][c] && board[row + r][col + c] !== 0) return false;
+      }
+    }
+    return true;
+  }
+  function anyPlacementAvailable() {
+    for (const p of currentPieces) {
+      if (p.used) continue;
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          if (canPlace(p.shape, r, c)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // ==================== 随机形状生成 ====================
+  const SHAPE_TEMPLATES = [
+    // —— 新增：凸形状（T 形）——
+    // 2×3 凸形：中间列向上/向下多出一格
+    [[0, 1, 0], [1, 1, 1]],   // 2 行 × 3 列，中间凸出在上
+    [[1, 1, 1], [0, 1, 0]],   // 2 行 × 3 列，中间凸出在下
+    // 3×2 凸形：中间行向左/向右多出一格（旋转后自动产生）
+
+    // —— 原有的 1×2 / 2×1 / 短 L ——
+    [[1, 1]],            // 1×2
+    [[1], [1]],          // 2×1
+    [[1, 1], [1, 0]],    // 短 L
+
+    // —— 保留的其他形状 ——
+    [[1]],
+    [[1, 1, 1]],
+    [[1], [1], [1]],
+    [[1, 1], [0, 1]],
+    [[1, 0], [1, 1]],
+    [[0, 1], [1, 1]],
+    [[1, 1], [1, 1]],
+    [[1, 1, 1, 1]],
+    [[1], [1], [1], [1]],
+    [[1, 1, 1], [1, 0, 0]],
+    [[1, 1, 1], [0, 0, 1]],
+    [[1, 1, 0], [0, 1, 1]],
+    [[0, 1, 1], [1, 1, 0]],
+    [[1, 0, 0], [1, 1, 1]],
+    [[0, 0, 1], [1, 1, 1]],
+    [[1, 1, 1], [1, 1, 1]]
+  ];
+  function rotate90(shape) {
+    const rows = shape.length, cols = shape[0].length;
+    const res = Array.from({ length: cols }, () => Array(rows).fill(0));
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        res[c][rows - 1 - r] = shape[r][c];
+    return res;
+  }
+  function mirrorH(shape) { return shape.map(row => [...row].reverse()); }
+  function generateRandomShape() {
+    let shape = SHAPE_TEMPLATES[Math.floor(Math.random() * SHAPE_TEMPLATES.length)]
+      .map(row => [...row]);
+    const rot = Math.floor(Math.random() * 4);
+    for (let i = 0; i < rot; i++) shape = rotate90(shape);
+    if (Math.random() < 0.5) shape = mirrorH(shape);
+    return shape;
+  }
+
+  // ==================== 绘制：主棋盘 ====================
+  function drawBoard() {
+    boardCtx.clearRect(0, 0, 400, 400);
+
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      for (let c = 0; c < BOARD_SIZE; c++) {
+        const x = c * CELL, y = r * CELL;
+        if (board[r][c] === 1) {
+          const flashing = flashCells.some(fc => fc.r === r && fc.c === c);
+          boardCtx.fillStyle = flashing ? FLASH_COLOR : FILL_COLOR;
+          boardCtx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+          boardCtx.strokeStyle = flashing ? '#fff9e6' : FILL_BORDER;
+          boardCtx.lineWidth = 2;
+          boardCtx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+        } else {
+          boardCtx.fillStyle = EMPTY_COLOR;
+          boardCtx.fillRect(x, y, CELL, CELL);
+        }
+      }
+    }
+
+    boardCtx.strokeStyle = GRID_COLOR;
+    boardCtx.lineWidth = 1;
+    for (let i = 0; i <= BOARD_SIZE; i++) {
+      const p = i * CELL;
+      boardCtx.beginPath(); boardCtx.moveTo(p, 0); boardCtx.lineTo(p, 400); boardCtx.stroke();
+      boardCtx.beginPath(); boardCtx.moveTo(0, p); boardCtx.lineTo(400, p); boardCtx.stroke();
+    }
+
+    if (dragging && hover && dragIndex >= 0) {
+      const piece = currentPieces[dragIndex];
+      if (piece && !piece.used) {
+        const shape = piece.shape;
+        const { rows, cols } = shapeSize(shape);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (!shape[r][c]) continue;
+            const br = hover.row + r, bc = hover.col + c;
+            if (br < 0 || br >= BOARD_SIZE || bc < 0 || bc >= BOARD_SIZE) continue;
+            const x = bc * CELL, y = br * CELL;
+            boardCtx.fillStyle = hoverValid ? PREVIEW_OK : PREVIEW_BAD;
+            boardCtx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+            boardCtx.strokeStyle = hoverValid ? PREVIEW_OK_BORDER : PREVIEW_BAD_BORDER;
+            boardCtx.lineWidth = 3;
+            boardCtx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+          }
+        }
+      }
+    }
+
+    if (popAnimation) {
+      const { row, col, progress } = popAnimation;
+      const cx = col * CELL + CELL / 2;
+      const cy = row * CELL + CELL / 2;
+      const scale = 0.6 + 0.4 * Math.sin(progress * Math.PI);
+      boardCtx.save();
+      boardCtx.translate(cx, cy);
+      boardCtx.scale(scale, scale);
+      boardCtx.fillStyle = FILL_COLOR;
+      boardCtx.shadowBlur = 12;
+      boardCtx.shadowColor = '#ffe9a8';
+      boardCtx.fillRect(-CELL / 2 + 2, -CELL / 2 + 2, CELL - 4, CELL - 4);
+      boardCtx.restore();
+      boardCtx.shadowBlur = 0;
+    }
+  }
+
+  // ==================== 绘制：侧边方块 ====================
+  function drawPieceCanvases() {
+    for (let i = 0; i < 3; i++) {
+      const canvas = piecesRow.querySelector(`canvas[data-index="${i}"]`);
+      if (!canvas) continue;
+      const ctx = canvas.getContext('2d');
+      const piece = currentPieces[i];
+      const used = !piece || piece.used;
+
+      ctx.clearRect(0, 0, PIECE_CANVAS_SIZE, PIECE_CANVAS_SIZE);
+      ctx.fillStyle = used ? '#26301f' : '#264229';
+      ctx.fillRect(0, 0, PIECE_CANVAS_SIZE, PIECE_CANVAS_SIZE);
+
+      if (used) {
+        ctx.strokeStyle = '#6b6b4b';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(22, 22); ctx.lineTo(74, 74);
+        ctx.moveTo(74, 22); ctx.lineTo(22, 74);
+        ctx.stroke();
+        continue;
+      }
+
+      const shape = piece.shape;
+      const { rows, cols } = shapeSize(shape);
+      const cellSize = Math.min(PIECE_CANVAS_SIZE / 3, PIECE_CANVAS_SIZE / Math.max(rows, cols)) * 0.9;
+      const startX = (PIECE_CANVAS_SIZE - cols * cellSize) / 2;
+      const startY = (PIECE_CANVAS_SIZE - rows * cellSize) / 2;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (!shape[r][c]) continue;
+          const x = startX + c * cellSize;
+          const y = startY + r * cellSize;
+          ctx.fillStyle = FILL_COLOR;
+          ctx.shadowColor = '#b3924e';
+          ctx.shadowBlur = 6;
+          ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = FILL_BORDER;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
+        }
+      }
+    }
+  }
+
+  function updatePieceContainers() {
+    const containers = piecesRow.children;
+    for (let i = 0; i < containers.length; i++) {
+      const el = containers[i];
+      el.classList.toggle('selected', i === selectedIndex && currentPieces[i] && !currentPieces[i].used);
+      el.classList.toggle('used', !currentPieces[i] || currentPieces[i].used);
+    }
+  }
+
+  // ==================== 消除逻辑 ====================
+  function clearCompletedLines() {
+    const rowsFull = [], colsFull = [];
+    for (let r = 0; r < BOARD_SIZE; r++) {
+      if (board[r].every(v => v === 1)) rowsFull.push(r);
+    }
+    for (let c = 0; c < BOARD_SIZE; c++) {
+      let full = true;
+      for (let r = 0; r < BOARD_SIZE; r++) {
+        if (board[r][c] === 0) { full = false; break; }
+      }
+      if (full) colsFull.push(c);
+    }
+    if (!rowsFull.length && !colsFull.length) return 0;
+
+    const set = new Set();
+    rowsFull.forEach(r => { for (let c = 0; c < BOARD_SIZE; c++) set.add(r + ',' + c); });
+    colsFull.forEach(c => { for (let r = 0; r < BOARD_SIZE; r++) set.add(r + ',' + c); });
+    const cells = [];
+    set.forEach(key => {
+      const [r, c] = key.split(',').map(Number);
+      cells.push({ r, c });
+    });
+
+    flashCells = cells;
+    drawBoard();
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      flashCells = [];
+      flashTimer = null;
+      drawBoard();
+    }, 260);
+
+    cells.forEach(({ r, c }) => { board[r][c] = 0; });
+
+    const gained = cells.length * 10 + (rowsFull.length + colsFull.length) * 20;
+    score += gained;
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('kenghuang_highscore', String(highScore));
+    }
+    updateScoreUI();
+    return gained;
+  }
+
+  // ==================== 放置与回合推进 ====================
+  function placePiece(pieceIndex, row, col) {
+    const piece = currentPieces[pieceIndex];
+    if (!piece || piece.used) return false;
+    if (!canPlace(piece.shape, row, col)) return false;
+
+    const shape = piece.shape;
+    for (let r = 0; r < shape.length; r++) {
+      for (let c = 0; c < shape[0].length; c++) {
+        if (shape[r][c]) board[row + r][col + c] = 1;
+      }
+    }
+    piece.used = true;
+    popAnimation = { row, col, progress: 0 };
+
+    selectedIndex = -1;
+    updatePieceContainers();
+    drawPieceCanvases();
+
+    const gained = clearCompletedLines();
+    drawBoard();
+
+    if (gained > 0) setMessage(`消除成功！+${gained} 分`);
+    else setMessage('放置成功');
+
+    advanceRound();
+    return true;
+  }
+
+  function advanceRound() {
+    const allUsed = currentPieces.every(p => p.used);
+    if (allUsed) { startNewRound(); return; }
+    if (!anyPlacementAvailable()) {
+      gameOver = true;
+      setMessage('无法放置任何方块，游戏结束！');
+    }
+  }
+
+  function startNewRound() {
+    selectedIndex = -1;
+    currentPieces = [];
+    for (let attempt = 0; attempt < 50; attempt++) {
+      currentPieces = Array.from({ length: 3 }, () => ({
+        shape: generateRandomShape(), used: false
+      }));
+      let hasAny = false;
+      for (const p of currentPieces) {
+        for (let r = 0; r < BOARD_SIZE && !hasAny; r++) {
+          for (let c = 0; c < BOARD_SIZE && !hasAny; c++) {
+            if (canPlace(p.shape, r, c)) hasAny = true;
+          }
+        }
+        if (hasAny) break;
+      }
+      if (hasAny) break;
+    }
+    updatePieceContainers();
+    drawPieceCanvases();
+    drawBoard();
+
+    if (!anyPlacementAvailable()) {
+      gameOver = true;
+      setMessage('无法放置任何方块，游戏结束！');
+    } else {
+      setMessage('拖拽方块到棋盘，或先点选再点击棋盘');
+    }
+  }
+
+  // ==================== 拖拽手感优化核心 ====================
+  function createGhostCanvas(shape) {
+    const { rows, cols } = shapeSize(shape);
+    const canvas = document.createElement('canvas');
+    canvas.width = cols * CELL;
+    canvas.height = rows * CELL;
+    const ctx = canvas.getContext('2d');
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!shape[r][c]) continue;
+        const x = c * CELL, y = r * CELL;
+        ctx.fillStyle = 'rgba(230,198,122,0.85)';
+        ctx.shadowColor = '#b3924e';
+        ctx.shadowBlur = 8;
+        ctx.fillRect(x + 2, y + 2, CELL - 4, CELL - 4);
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#fff3cf';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 2, y + 2, CELL - 4, CELL - 4);
+      }
+    }
+    return canvas;
+  }
+
+  function computeHoverForGhostCenter(clientX, clientY, shape) {
+    const rect = boardCanvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const mx = px * (boardCanvas.width / rect.width);
+    const my = py * (boardCanvas.height / rect.height);
+
+    const { rows, cols } = shapeSize(shape);
+    const centerCol = (cols - 1) / 2;
+    const centerRow = (rows - 1) / 2;
+
+    const centerFx = mx / CELL;
+    const centerFy = my / CELL;
+
+    let leftCol = Math.round(centerFx - 0.5 - centerCol);
+    let leftRow = Math.round(centerFy - 0.5 - centerRow);
+
+    leftCol = Math.max(0, Math.min(BOARD_SIZE - cols, leftCol));
+    leftRow = Math.max(0, Math.min(BOARD_SIZE - rows, leftRow));
+
+    return { row: leftRow, col: leftCol };
+  }
+
+  function onPointerDown(e) {
+    const canvas = e.currentTarget;
+    const idx = Number(canvas.dataset.index);
+    if (gameOver) return;
+    const piece = currentPieces[idx];
+    if (!piece || piece.used) return;
+
+    e.preventDefault();
+    cancelDrag();
+
+    dragging = true;
+    dragIndex = idx;
+    selectedIndex = -1;
+    updatePieceContainers();
+
+    dragGhost = createGhostCanvas(piece.shape);
+    dragGhost.className = 'drag-ghost';
+    document.body.appendChild(dragGhost);
+
+    grabOffsetX = dragGhost.width / 2;
+    grabOffsetY = dragGhost.height / 2;
+
+    hover = computeHoverForGhostCenter(e.clientX, e.clientY, piece.shape);
+    hoverValid = hover ? canPlace(piece.shape, hover.row, hover.col) : false;
+
+    moveGhost(e.clientX, e.clientY);
+    drawBoard();
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  }
+
+  function moveGhost(clientX, clientY) {
+    if (!dragGhost) return;
+    const left = clientX - grabOffsetX;
+    const top = clientY - grabOffsetY;
+    dragGhost.style.left = left + 'px';
+    dragGhost.style.top = top + 'px';
+  }
+
+  function onPointerMove(e) {
+    if (!dragging) return;
+    moveGhost(e.clientX, e.clientY);
+
+    const piece = currentPieces[dragIndex];
+    if (!piece || piece.used) return;
+
+    hover = computeHoverForGhostCenter(e.clientX, e.clientY, piece.shape);
+    hoverValid = hover ? canPlace(piece.shape, hover.row, hover.col) : false;
+    drawBoard();
+  }
+
+  function onPointerUp(e) {
+    if (!dragging) return;
+
+    const piece = currentPieces[dragIndex];
+    let placed = false;
+
+    if (piece && !piece.used && hover && hoverValid) {
+      placed = placePiece(dragIndex, hover.row, hover.col);
+    } else {
+      drawBoard();
+    }
+
+    cancelDrag();
+
+    if (!placed) {
+      if (!gameOver) {
+        if (hover && !hoverValid) setMessage('这里放不下，换个位置试试');
+        else setMessage('拖拽方块到棋盘，或先点选再点击棋盘');
+      }
+    }
+  }
+
+  function cancelDrag() {
+    if (dragGhost) {
+      dragGhost.remove();
+      dragGhost = null;
+    }
+    dragging = false;
+    dragIndex = -1;
+    hover = null;
+    hoverValid = false;
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerUp);
+    drawBoard();
+  }
+
+  // ==================== 点击选中 + 点击棋盘放置 ====================
+  let justDragged = false;
+
+  function onPieceClick(e) {
+    const canvas = e.currentTarget;
+    const idx = Number(canvas.dataset.index);
+    if (gameOver) return;
+    const piece = currentPieces[idx];
+    if (!piece || piece.used) return;
+    if (justDragged) return;
+
+    selectedIndex = (selectedIndex === idx) ? -1 : idx;
+    updatePieceContainers();
+    if (selectedIndex >= 0) setMessage('已选中，点击棋盘空格放置');
+    else setMessage('拖拽方块到棋盘，或先点选再点击棋盘');
+  }
+
+  function onBoardClick(e) {
+    if (gameOver) return;
+    if (selectedIndex < 0) {
+      setMessage('请先选中一个待选方块');
+      return;
+    }
+    const piece = currentPieces[selectedIndex];
+    if (!piece || piece.used) {
+      selectedIndex = -1;
+      updatePieceContainers();
+      return;
+    }
+
+    const rect = boardCanvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (boardCanvas.width / rect.width);
+    const my = (e.clientY - rect.top) * (boardCanvas.height / rect.height);
+
+    const col = Math.floor(mx / CELL);
+    const row = Math.floor(my / CELL);
+    if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
+
+    const { rows, cols } = shapeSize(piece.shape);
+    const leftCol = Math.round(col - (cols - 1) / 2);
+    const leftRow = Math.round(row - (rows - 1) / 2);
+
+    if (!canPlace(piece.shape, leftRow, leftCol)) {
+      setMessage('这里放不下，换个位置试试');
+      return;
+    }
+    placePiece(selectedIndex, leftRow, leftCol);
+  }
+
+  // ==================== 初始化 ====================
+  function buildPieceCanvases() {
+    piecesRow.innerHTML = '';
+    for (let i = 0; i < 3; i++) {
+      const container = document.createElement('div');
+      container.className = 'piece-container';
+
+      const canvas = document.createElement('canvas');
+      canvas.className = 'pieceCanvas';
+      canvas.width = PIECE_CANVAS_SIZE;
+      canvas.height = PIECE_CANVAS_SIZE;
+      canvas.dataset.index = i;
+
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('click', onPieceClick);
+
+      container.appendChild(canvas);
+      piecesRow.appendChild(container);
+    }
+  }
+
+  function loop() {
+    if (popAnimation) {
+      popAnimation.progress += 0.12;
+      if (popAnimation.progress >= 1) popAnimation = null;
+      drawBoard();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function resetGame() {
+    cancelDrag();
+    if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+    flashCells = [];
+    popAnimation = null;
+    board = createEmptyBoard();
+    score = 0;
+    gameOver = false;
+    selectedIndex = -1;
+    updateScoreUI();
+    startNewRound();
+    drawBoard();
+  }
+
+  function init() {
+    buildPieceCanvases();
+    updateScoreUI();
+
+    boardCanvas.addEventListener('click', onBoardClick);
+    document.getElementById('resetGameBtn').addEventListener('click', resetGame);
+
+    window.addEventListener('pointerdown', () => { justDragged = false; }, true);
+    window.addEventListener('pointerup', () => {
+      if (dragging) justDragged = true;
+      setTimeout(() => { justDragged = false; }, 50);
+    }, true);
+
+    startNewRound();
+    drawBoard();
+    requestAnimationFrame(loop);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
